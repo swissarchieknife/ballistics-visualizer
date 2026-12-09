@@ -1,0 +1,1228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>12.7 mm Ballistics CFD & 3-DOF Trajectory Visualizer</title>
+  <!-- Client-side libraries: Plotly for interactive charts, PapaParse for CSV, Delaunator for 2D interpolation -->
+  <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/delaunator@5.0.1/delaunator.min.js"></script>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --badge-bg: #eff6ff;
+      --badge-text: #1e40af;
+      --sidebar-w: 340px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      min-height: 100vh;
+    }
+    /* Sidebar */
+    aside {
+      width: var(--sidebar-w);
+      min-width: var(--sidebar-w);
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      padding: 18px 16px 36px;
+      height: 100vh;
+      overflow-y: auto;
+      position: sticky;
+      top: 0;
+    }
+    aside h2 {
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin: 18px 0 10px;
+      padding-bottom: 5px;
+      border-bottom: 1px solid var(--border);
+    }
+    aside h2:first-child { margin-top: 0; }
+    .control-group { margin-bottom: 11px; }
+    .control-group label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.83rem;
+      font-weight: 500;
+      margin-bottom: 4px;
+    }
+    .control-group label span.val {
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+    }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+    input[type="number"], select, input[type="file"] {
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.84rem;
+      background: #fff;
+      color: var(--text);
+    }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.83rem;
+      margin: 7px 0;
+      cursor: pointer;
+    }
+    .checkbox-row input { accent-color: var(--accent); cursor: pointer; }
+    .model-list {
+      max-height: 170px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      background: #f8fafc;
+    }
+    .btn-row { display: flex; gap: 6px; margin-bottom: 6px; }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 0.8rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button:hover { background: var(--accent-hover); }
+    button.secondary {
+      background: #e2e8f0;
+      color: var(--text);
+    }
+    button.secondary:hover { background: #cbd5e1; }
+    .per-model-box {
+      padding-left: 10px;
+      border-left: 2px solid var(--border);
+      margin-top: 6px;
+    }
+
+    /* Main workspace */
+    main {
+      flex: 1;
+      padding: 20px 26px 40px;
+      max-width: calc(100vw - var(--sidebar-w));
+    }
+    header { margin-bottom: 14px; }
+    header h1 {
+      margin: 0 0 4px;
+      font-size: 1.45rem;
+      font-weight: 700;
+    }
+    header p {
+      margin: 0;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+    .status-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--badge-bg);
+      color: var(--badge-text);
+      border: 1px solid #bfdbfe;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 0.83rem;
+      margin-bottom: 16px;
+    }
+    /* Tabs */
+    .tabs {
+      display: flex;
+      gap: 6px;
+      border-bottom: 2px solid var(--border);
+      margin-bottom: 16px;
+    }
+    .tab-btn {
+      background: transparent;
+      color: var(--muted);
+      border-radius: 6px 6px 0 0;
+      padding: 9px 14px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -2px;
+    }
+    .tab-btn:hover { background: #f1f5f9; color: var(--text); }
+    .tab-btn.active {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+      background: var(--surface);
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    /* Grid & Cards */
+    .axis-bar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      align-items: end;
+      background: var(--surface);
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 14px;
+    }
+    .chart-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 18px;
+    }
+    .plot-box { width: 100%; height: 470px; }
+
+    /* Tables */
+    .table-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin: 14px 0 8px;
+    }
+    .table-header h3 { margin: 0; font-size: 1rem; }
+    .table-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+      max-height: 360px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 8px 10px;
+      text-align: right;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    th:first-child, td:first-child { text-align: left; font-weight: 600; }
+    th {
+      background: #f1f5f9;
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      color: var(--text);
+    }
+    tr:hover td { background: #f8fafc; }
+
+    @media (max-width: 900px) {
+      body { flex-direction: column; }
+      aside { width: 100%; height: auto; position: static; border-right: none; border-bottom: 1px solid var(--border); }
+      main { max-width: 100vw; }
+    }
+  </style>
+</head>
+<body>
+
+<aside>
+  <h2>1. CFD Database Source</h2>
+  <div class="control-group">
+    <label>Upload <code>aero_database.csv</code></label>
+    <input type="file" id="csvFileInput" accept=".csv" />
+  </div>
+  <div class="btn-row">
+    <button type="button" class="secondary" id="btnLoadSample">Load Demo CSV</button>
+    <button type="button" class="secondary" id="btnModelsAll">Select All</button>
+    <button type="button" class="secondary" id="btnModelsNone">Clear</button>
+  </div>
+  <div class="control-group">
+    <label>Projectile Models to Compare</label>
+    <div class="model-list" id="modelCheckboxList"></div>
+  </div>
+
+  <h2>2. Projectile &amp; Launch</h2>
+  <div class="control-group">
+    <label>Muzzle Velocity v₀ (m/s) <span class="val" id="val_v0">850</span></label>
+    <input type="range" id="inp_v0" min="300" max="1200" step="5" value="850" />
+  </div>
+  <div class="control-group">
+    <label>Bullet Mass (g)</label>
+    <input type="number" id="inp_mass_g" min="10" max="500" step="0.5" value="80.3" />
+  </div>
+  <label class="checkbox-row">
+    <input type="checkbox" id="chk_per_model_mass" />
+    Set individual mass per bullet model
+  </label>
+  <div class="per-model-box" id="perModelMassContainer" style="display:none;"></div>
+
+  <div class="control-group" style="margin-top:8px;">
+    <label>Target Distance (m) <span class="val" id="val_range">1000</span></label>
+    <input type="range" id="inp_range" min="50" max="2500" step="50" value="1000" />
+  </div>
+  <div class="control-group">
+    <label>Launch Elevation (deg) <span class="val" id="val_launch_ang">0.00</span></label>
+    <input type="range" id="inp_launch_ang" min="-2" max="10" step="0.05" value="0" />
+  </div>
+  <div class="control-group">
+    <label>Angle of Attack AoA (deg) <span class="val" id="val_aoa">0.0</span></label>
+    <input type="range" id="inp_aoa" min="0" max="8" step="0.1" value="0" />
+  </div>
+  <div class="control-group">
+    <label>Spin Rate (RPM)</label>
+    <input type="number" id="inp_spin_rpm" min="0" max="300000" step="1000" value="133860" />
+  </div>
+  <label class="checkbox-row">
+    <input type="checkbox" id="chk_vert_lift" />
+    Apply Steady Vertical Lift
+  </label>
+
+  <h2>3. Atmosphere &amp; Wind</h2>
+  <div class="control-group">
+    <label>Base Air Density ρ₀ (kg/m³) <span class="val" id="val_rho0">1.225</span></label>
+    <input type="range" id="inp_rho0" min="0.60" max="1.50" step="0.005" value="1.225" />
+  </div>
+  <div class="control-group">
+    <label>Ambient Temp (°C) <span class="val" id="val_temp_c">15</span></label>
+    <input type="range" id="inp_temp_c" min="-20" max="45" step="1" value="15" />
+  </div>
+  <label class="checkbox-row">
+    <input type="checkbox" id="chk_isa_lapse" checked />
+    Apply ISA Altitude Lapse with z
+  </label>
+  <div class="control-group">
+    <label>Headwind (+) / Tailwind (-) [m/s] <span class="val" id="val_headwind">0.0</span></label>
+    <input type="range" id="inp_headwind" min="-30" max="30" step="0.5" value="0" />
+  </div>
+  <div class="control-group">
+    <label>Crosswind (m/s) <span class="val" id="val_crosswind">0.0</span></label>
+    <input type="range" id="inp_crosswind" min="-30" max="30" step="0.5" value="0" />
+  </div>
+</aside>
+
+<main>
+  <header>
+    <h1>12.7 mm Ballistics CFD &amp; 3-DOF Trajectory Visualizer</h1>
+    <p>100% client-side interactive post-processor for <code>aero_database.csv</code> — all RK4 trajectory integration and 2D aerodynamic interpolation runs locally in your browser.</p>
+  </header>
+
+  <div class="status-bar" id="statusBar">
+    <span id="statusText">Initializing dataset...</span>
+    <span id="perfText"></span>
+  </div>
+
+  <div class="tabs">
+    <button type="button" class="tab-btn active" data-tab="tab-traj">1. Trajectory Explorer (Custom X / Y)</button>
+    <button type="button" class="tab-btn" data-tab="tab-sweep">2. Parametric Sensitivity Sweep</button>
+    <button type="button" class="tab-btn" data-tab="tab-cfd">3. Raw CFD Database Explorer</button>
+  </div>
+
+  <!-- TAB 1: TRAJECTORY EXPLORER -->
+  <section class="tab-panel active" id="tab-traj">
+    <div class="axis-bar">
+      <div>
+        <label style="font-size:0.8rem;font-weight:600;">Trajectory X-Axis</label>
+        <select id="sel_traj_x"></select>
+      </div>
+      <div>
+        <label style="font-size:0.8rem;font-weight:600;">Trajectory Y-Axis</label>
+        <select id="sel_traj_y"></select>
+      </div>
+      <div>
+        <label class="checkbox-row" style="margin-bottom:4px;">
+          <input type="checkbox" id="chk_invert_y" />
+          Invert Y-Axis (for Vertical Drop)
+        </label>
+      </div>
+    </div>
+
+    <div class="chart-card">
+      <div class="plot-box" id="plotTraj"></div>
+    </div>
+
+    <div class="table-header">
+      <h3 id="summaryHeading">Terminal Ballistics Summary at Target Distance (1000 m)</h3>
+      <button type="button" class="secondary" id="btnExportSummary">Download Summary CSV</button>
+    </div>
+    <div class="table-wrap">
+      <table id="tblSummary"></table>
+    </div>
+  </section>
+
+  <!-- TAB 2: PARAMETRIC SWEEP -->
+  <section class="tab-panel" id="tab-sweep">
+    <div class="axis-bar">
+      <div>
+        <label style="font-size:0.8rem;font-weight:600;">Sweep Parameter (X-Axis)</label>
+        <select id="sel_sweep_x"></select>
+      </div>
+      <div>
+        <label style="font-size:0.8rem;font-weight:600;">Terminal Output (Y-Axis)</label>
+        <select id="sel_sweep_y"></select>
+      </div>
+      <div>
+        <label style="font-size:0.8rem;font-weight:600;">Sweep Min</label>
+        <input type="number" id="inp_sweep_min" step="any" />
+      </div>
+      <div>
+        <label style="font-size:0.8rem;font-weight:600;">Sweep Max</label>
+        <input type="number" id="inp_sweep_max" step="any" />
+      </div>
+      <div>
+        <label style="font-size:0.8rem;font-weight:600;">Points</label>
+        <input type="number" id="inp_sweep_steps" min="3" max="60" step="1" value="15" />
+      </div>
+    </div>
+
+    <div class="chart-card">
+      <div class="plot-box" id="plotSweep"></div>
+    </div>
+
+    <div class="table-header">
+      <h3>Parametric Sweep Data Table</h3>
+      <button type="button" class="secondary" id="btnExportSweep">Download Sweep CSV</button>
+    </div>
+    <div class="table-wrap">
+      <table id="tblSweep"></table>
+    </div>
+  </section>
+
+  <!-- TAB 3: RAW CFD DATABASE -->
+  <section class="tab-panel" id="tab-cfd">
+    <div class="axis-bar">
+      <div>
+        <label style="font-size:0.8rem;font-weight:600;">CFD X-Axis Column</label>
+        <select id="sel_cfd_x"></select>
+      </div>
+      <div>
+        <label style="font-size:0.8rem;font-weight:600;">CFD Y-Axis Column</label>
+        <select id="sel_cfd_y"></select>
+      </div>
+      <div>
+        <label style="font-size:0.8rem;font-weight:600;">Filter AoA (deg)</label>
+        <div id="cfdAoaFilters" style="display:flex;flex-wrap:wrap;gap:8px;padding-top:4px;"></div>
+      </div>
+    </div>
+
+    <div class="chart-card">
+      <div class="plot-box" id="plotCfd"></div>
+    </div>
+
+    <div class="table-header">
+      <h3>Cached CFD Records (<code>aero_database.csv</code>)</h3>
+    </div>
+    <div class="table-wrap">
+      <table id="tblCfd"></table>
+    </div>
+  </section>
+</main>
+
+<script>
+// ==============================================================================
+// 1. PHYSICAL CONSTANTS & EMBEDDED FALLBACK SAMPLE DATA
+// ==============================================================================
+const DIAMETER = 0.0127; // m (12.7 mm)
+const AREA = Math.PI * Math.pow(DIAMETER / 2.0, 2);
+const G = 9.80665;
+const GAMMA = 1.4;
+const R_AIR = 287.058;
+
+const SAMPLE_CSV = `mesh,mach,aoa_deg,spin_rpm,cd,cl,cy_pa
+ogive-5-7.su2,0.8,0.0,133860,0.148,0.000,0.000
+ogive-5-7.su2,1.2,0.0,133860,0.312,0.000,0.000
+ogive-5-7.su2,1.8,0.0,133860,0.264,0.000,0.000
+ogive-5-7.su2,2.5,0.0,133860,0.228,0.000,0.000
+ogive-5-7.su2,0.8,2.0,133860,0.156,0.068,-0.520
+ogive-5-7.su2,1.2,2.0,133860,0.324,0.075,-0.680
+ogive-5-7.su2,1.8,2.0,133860,0.276,0.082,-0.810
+ogive-5-7.su2,2.5,2.0,133860,0.241,0.088,-0.910
+secant-1.4-7.su2,0.8,0.0,133860,0.145,0.000,0.000
+secant-1.4-7.su2,1.2,0.0,133860,0.304,0.000,0.000
+secant-1.4-7.su2,1.8,0.0,133860,0.256,0.000,0.000
+secant-1.4-7.su2,2.5,0.0,133860,0.219,0.000,0.000
+secant-1.4-7.su2,0.8,2.0,133860,0.153,0.066,-0.510
+secant-1.4-7.su2,1.2,2.0,133860,0.316,0.073,-0.660
+secant-1.4-7.su2,1.8,2.0,133860,0.268,0.080,-0.790
+secant-1.4-7.su2,2.5,2.0,133860,0.232,0.086,-0.890
+conical-25.84-7.su2,0.8,0.0,133860,0.162,0.000,0.000
+conical-25.84-7.su2,1.2,0.0,133860,0.345,0.000,0.000
+conical-25.84-7.su2,1.8,0.0,133860,0.298,0.000,0.000
+conical-25.84-7.su2,2.5,0.0,133860,0.261,0.000,0.000
+conical-25.84-7.su2,0.8,2.0,133860,0.171,0.062,-0.550
+conical-25.84-7.su2,1.2,2.0,133860,0.358,0.069,-0.710
+conical-25.84-7.su2,1.8,2.0,133860,0.311,0.076,-0.850
+conical-25.84-7.su2,2.5,2.0,133860,0.275,0.081,-0.950`;
+
+const TRAJ_AXIS_OPTIONS = [
+  { label: "Distance / Downrange (m)", key: "distance_m" },
+  { label: "Time of Flight (s)", key: "time_s" },
+  { label: "Ground Speed / Velocity (m/s)", key: "ground_speed_ms" },
+  { label: "Air-Relative Velocity (m/s)", key: "air_speed_ms" },
+  { label: "Air-Relative Mach Number (-)", key: "mach_rel" },
+  { label: "Kinetic Energy (J)", key: "kinetic_energy_j" },
+  { label: "Kinetic Energy (kJ)", key: "kinetic_energy_kj" },
+  { label: "Vertical Drop (cm)", key: "vertical_drop_cm" },
+  { label: "Vertical Drop (m)", key: "vertical_drop_m" },
+  { label: "Altitude z (m)", key: "altitude_m" },
+  { label: "Crossrange / Magnus Drift (cm)", key: "crossrange_drift_cm" },
+  { label: "Drag Force (N)", key: "drag_force_n" },
+  { label: "Lift Force (N)", key: "lift_force_n" },
+  { label: "Drag Coefficient CD (-)", key: "cd" },
+  { label: "Lift Coefficient CL (-)", key: "cl" },
+  { label: "Local Air Density (kg/m³)", key: "air_density_kgm3" },
+  { label: "Momentum (N·s)", key: "momentum_ns" }
+];
+
+const SWEEP_INPUT_OPTIONS = [
+  { label: "Bullet Mass (g)", key: "mass_g", min: 30, max: 130, steps: 15 },
+  { label: "Target Distance (m)", key: "max_range_m", min: 100, max: 2000, steps: 20 },
+  { label: "Initial Muzzle Velocity (m/s)", key: "v0", min: 400, max: 1150, steps: 16 },
+  { label: "Air Density ρ₀ (kg/m³)", key: "rho0", min: 0.65, max: 1.45, steps: 17 },
+  { label: "Headwind (+) / Tailwind (-) (m/s)", key: "headwind_ms", min: -25, max: 25, steps: 17 },
+  { label: "Crosswind (m/s)", key: "crosswind_ms", min: -25, max: 25, steps: 17 },
+  { label: "Angle of Attack AoA (deg)", key: "aoa_deg", min: 0, max: 6, steps: 13 },
+  { label: "Launch Elevation Angle (deg)", key: "launch_angle_deg", min: -1, max: 5, steps: 13 }
+];
+
+const SWEEP_OUTPUT_OPTIONS = [
+  { label: "Final Velocity (m/s)", key: "final_velocity_ms" },
+  { label: "Final Kinetic Energy (J)", key: "final_kinetic_energy_j" },
+  { label: "Final Kinetic Energy (kJ)", key: "final_kinetic_energy_kj" },
+  { label: "Energy Retained (%)", key: "energy_retained_pct" },
+  { label: "Vertical Drop (cm)", key: "vertical_drop_cm" },
+  { label: "Vertical Drop (m)", key: "vertical_drop_m" },
+  { label: "Crossrange / Magnus Drift (cm)", key: "crossrange_drift_cm" },
+  { label: "Time of Flight (s)", key: "time_of_flight_s" },
+  { label: "Final Mach Number (-)", key: "final_mach" },
+  { label: "Mean Drag Force (N)", key: "mean_drag_n" },
+  { label: "Peak Drag Force (N)", key: "peak_drag_n" }
+];
+
+// Global App State
+let rawRows = [];
+let allMeshes = [];
+let selectedMeshes = new Set();
+let perModelMass = {};
+let interpolators = {};
+let lastSummaryRows = [];
+let lastSweepRows = [];
+
+// ==============================================================================
+// 2. 0D / 1D / 2D DELAUNAY + NEAREST-NEIGHBOR INTERPOLATOR
+// ==============================================================================
+function interp1D(x, xs, ys) {
+  const n = xs.length;
+  if (x <= xs[0]) return ys[0];
+  if (x >= xs[n - 1]) return ys[n - 1];
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (xs[mid] <= x) lo = mid; else hi = mid;
+  }
+  const t = (x - xs[lo]) / Math.max(xs[hi] - xs[lo], 1e-12);
+  return ys[lo] + t * (ys[hi] - ys[lo]);
+}
+
+function make2DInterpolator(points, values) {
+  const n = points.length;
+  if (n === 0) return () => 0.0;
+
+  let mMin = Infinity, mMax = -Infinity, aMin = Infinity, aMax = -Infinity;
+  for (const [m, a] of points) {
+    if (m < mMin) mMin = m;
+    if (m > mMax) mMax = m;
+    if (a < aMin) aMin = a;
+    if (a > aMax) aMax = a;
+  }
+  const mSpan = mMax - mMin;
+  const aSpan = aMax - aMin;
+
+  if (n === 1 || (mSpan < 1e-6 && aSpan < 1e-6)) {
+    const c = values[0];
+    return () => c;
+  }
+  if (aSpan < 1e-6) {
+    const idx = points.map((_, i) => i).sort((i, j) => points[i][0] - points[j][0]);
+    const xs = idx.map(i => points[i][0]);
+    const ys = idx.map(i => values[i]);
+    return (m) => interp1D(m, xs, ys);
+  }
+  if (mSpan < 1e-6) {
+    const idx = points.map((_, i) => i).sort((i, j) => points[i][1] - points[j][1]);
+    const xs = idx.map(i => points[i][1]);
+    const ys = idx.map(i => values[i]);
+    return (_, a) => interp1D(a, xs, ys);
+  }
+
+  // Normalize coordinates so Delaunay triangulation is well-conditioned
+  const normPts = points.map(([m, a]) => [(m - mMin) / mSpan, (a - aMin) / aSpan]);
+  const delaunay = Delaunator.from(normPts);
+  const tris = delaunay.triangles;
+
+  return (m, a) => {
+    const px = (m - mMin) / mSpan;
+    const py = (a - aMin) / aSpan;
+
+    for (let t = 0; t < tris.length; t += 3) {
+      const i0 = tris[t], i1 = tris[t + 1], i2 = tris[t + 2];
+      const [x0, y0] = normPts[i0];
+      const [x1, y1] = normPts[i1];
+      const [x2, y2] = normPts[i2];
+
+      const denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+      if (Math.abs(denom) < 1e-14) continue;
+      const w0 = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) / denom;
+      const w1 = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) / denom;
+      const w2 = 1.0 - w0 - w1;
+
+      if (w0 >= -1e-7 && w1 >= -1e-7 && w2 >= -1e-7) {
+        return w0 * values[i0] + w1 * values[i1] + w2 * values[i2];
+      }
+    }
+
+    // Outside convex hull -> nearest-neighbor fallback
+    let bestIdx = 0, bestD2 = Infinity;
+    for (let i = 0; i < n; i++) {
+      const dx = px - normPts[i][0];
+      const dy = py - normPts[i][1];
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestD2) { bestD2 = d2; bestIdx = i; }
+    }
+    return values[bestIdx];
+  };
+}
+
+function buildInterpolatorsForMesh(meshRows) {
+  // Deduplicate identical (mach, aoa_deg) pairs by averaging
+  const map = new Map();
+  for (const r of meshRows) {
+    const key = `${Number(r.mach).toFixed(6)}_${Number(r.aoa_deg).toFixed(6)}`;
+    if (!map.has(key)) {
+      map.set(key, { mach: Number(r.mach), aoa: Number(r.aoa_deg), cd: 0, cl: 0, cypa: 0, count: 0 });
+    }
+    const acc = map.get(key);
+    acc.cd += Number(r.cd || 0);
+    acc.cl += Number(r.cl || 0);
+    acc.cypa += Number(r.cy_pa || 0);
+    acc.count += 1;
+  }
+
+  const pts = [], cds = [], cls = [], cypas = [];
+  for (const acc of map.values()) {
+    pts.push([acc.mach, acc.aoa]);
+    cds.push(acc.cd / acc.count);
+    cls.push(acc.cl / acc.count);
+    cypas.push(acc.cypa / acc.count);
+  }
+
+  return {
+    cd: make2DInterpolator(pts, cds),
+    cl: make2DInterpolator(pts, cls),
+    cy_pa: make2DInterpolator(pts, cypas)
+  };
+}
+
+// ==============================================================================
+// 3. 3-DOF EXTERIOR BALLISTICS SOLVER (RK4 INTEGRATOR)
+// ==============================================================================
+function simulateTrajectory(interp, p) {
+  const theta0 = (p.launch_angle_deg * Math.PI) / 180.0;
+  let t = 0.0;
+  let x = 0.0, y = 0.0, z = 0.0;
+  let vx = p.v0 * Math.cos(theta0), vy = 0.0, vz = p.v0 * Math.sin(theta0);
+
+  const massKg = p.mass_g / 1000.0;
+  const omega = (p.spin_rpm * 2.0 * Math.PI) / 60.0;
+  const absAoaDeg = Math.abs(p.aoa_deg);
+  const aoaSign = p.aoa_deg >= 0.0 ? 1.0 : -1.0;
+  const aoaRad = (absAoaDeg * Math.PI) / 180.0;
+  const t0K = p.temp_c + 273.15;
+
+  function evalState(sx, sy, sz, svx, svy, svz) {
+    const vrx = svx + p.headwind_ms;
+    const vry = svy - p.crosswind_ms;
+    const vrz = svz;
+    const vRel = Math.hypot(vrx, vry, vrz);
+
+    const tempK = p.use_isa_lapse ? Math.max(216.65, t0K - 0.0065 * sz) : Math.max(216.65, t0K);
+    const rho = p.use_isa_lapse ? p.rho0 * Math.pow(tempK / t0K, 4.256) : p.rho0;
+    const cSound = Math.sqrt(GAMMA * R_AIR * tempK);
+    const machRel = vRel / cSound;
+
+    if (vRel < 1.0) {
+      return { ax: 0, ay: 0, az: -G, vRel, machRel, rho, cd: 0, cl: 0, dragN: 0, liftN: 0 };
+    }
+
+    const cd = interp.cd(machRel, absAoaDeg);
+    const cl = interp.cl(machRel, absAoaDeg);
+    const cypa = interp.cy_pa(machRel, absAoaDeg);
+
+    const qDyn = 0.5 * rho * vRel * vRel;
+    const pHat = (omega * DIAMETER) / (2.0 * vRel);
+
+    const fDrag = qDyn * AREA * cd;
+    const fLift = p.apply_vertical_lift ? qDyn * AREA * cl * aoaSign : 0.0;
+    const fMagnus = qDyn * AREA * pHat * cypa * aoaRad * aoaSign;
+
+    const ux = vrx / vRel, uy = vry / vRel, uz = vrz / vRel;
+    const vHoriz = Math.hypot(vrx, vry);
+    let lx, ly, lz, mx, my, mz;
+    if (vHoriz <= 1e-6) {
+      lx = 0; ly = 0; lz = 1;
+      mx = 0; my = 1; mz = 0;
+    } else {
+      const cGamma = vHoriz / vRel;
+      lx = -(ux * uz) / cGamma;
+      ly = -(uy * uz) / cGamma;
+      lz = cGamma;
+      mx = -vry / vHoriz;
+      my = vrx / vHoriz;
+      mz = 0;
+    }
+
+    return {
+      ax: (-fDrag * ux + fLift * lx + fMagnus * mx) / massKg,
+      ay: (-fDrag * uy + fLift * ly + fMagnus * my) / massKg,
+      az: (-fDrag * uz + fLift * lz + fMagnus * mz) / massKg - G,
+      vRel, machRel, rho, cd, cl: cl * aoaSign, dragN: fDrag, liftN: fLift
+    };
+  }
+
+  const out = [];
+  function recordPoint(ptT, px, py, pz, pvx, pvy, pvz) {
+    const info = evalState(px, py, pz, pvx, pvy, pvz);
+    const gSpeed = Math.hypot(pvx, pvy, pvz);
+    const keJ = 0.5 * massKg * gSpeed * gSpeed;
+    out.push({
+      time_s: ptT,
+      distance_m: px,
+      crossrange_drift_m: py,
+      crossrange_drift_cm: py * 100.0,
+      altitude_m: pz,
+      vertical_drop_m: -pz,
+      vertical_drop_cm: -pz * 100.0,
+      ground_speed_ms: gSpeed,
+      air_speed_ms: info.vRel,
+      mach_rel: info.machRel,
+      air_density_kgm3: info.rho,
+      cd: info.cd,
+      cl: info.cl,
+      drag_force_n: info.dragN,
+      lift_force_n: info.liftN,
+      kinetic_energy_j: keJ,
+      kinetic_energy_kj: keJ / 1000.0,
+      momentum_ns: massKg * gSpeed
+    });
+  }
+
+  recordPoint(t, x, y, z, vx, vy, vz);
+
+  const dt = 0.002;
+  const maxSteps = 7500; // 15 seconds max flight
+  for (let step = 0; step < maxSteps; step++) {
+    const k1 = evalState(x, y, z, vx, vy, vz);
+    const k2 = evalState(
+      x + 0.5 * dt * vx, y + 0.5 * dt * vy, z + 0.5 * dt * vz,
+      vx + 0.5 * dt * k1.ax, vy + 0.5 * dt * k1.ay, vz + 0.5 * dt * k1.az
+    );
+    const k3 = evalState(
+      x + 0.5 * dt * (vx + 0.5 * dt * k1.ax),
+      y + 0.5 * dt * (vy + 0.5 * dt * k1.ay),
+      z + 0.5 * dt * (vz + 0.5 * dt * k1.az),
+      vx + 0.5 * dt * k2.ax, vy + 0.5 * dt * k2.ay, vz + 0.5 * dt * k2.az
+    );
+    const k4 = evalState(
+      x + dt * (vx + 0.5 * dt * k2.ax),
+      y + dt * (vy + 0.5 * dt * k2.ay),
+      z + dt * (vz + 0.5 * dt * k2.az),
+      vx + dt * k3.ax, vy + dt * k3.ay, vz + dt * k3.az
+    );
+
+    const nx = x + (dt / 6.0) * (vx + 2 * (vx + 0.5 * dt * k1.ax) + 2 * (vx + 0.5 * dt * k2.ax) + (vx + dt * k3.ax));
+    const ny = y + (dt / 6.0) * (vy + 2 * (vy + 0.5 * dt * k1.ay) + 2 * (vy + 0.5 * dt * k2.ay) + (vy + dt * k3.ay));
+    const nz = z + (dt / 6.0) * (vz + 2 * (vz + 0.5 * dt * k1.az) + 2 * (vz + 0.5 * dt * k2.az) + (vz + dt * k3.az));
+    const nvx = vx + (dt / 6.0) * (k1.ax + 2 * k2.ax + 2 * k3.ax + k4.ax);
+    const nvy = vy + (dt / 6.0) * (k1.ay + 2 * k2.ay + 2 * k3.ay + k4.ay);
+    const nvz = vz + (dt / 6.0) * (k1.az + 2 * k2.az + 2 * k3.az + k4.az);
+    const nt = t + dt;
+
+    if (nx >= p.max_range_m) {
+      const frac = (p.max_range_m - x) / Math.max(nx - x, 1e-12);
+      recordPoint(
+        t + frac * dt,
+        p.max_range_m,
+        y + frac * (ny - y),
+        z + frac * (nz - z),
+        vx + frac * (nvx - vx),
+        vy + frac * (nvy - vy),
+        vz + frac * (nvz - vz)
+      );
+      break;
+    }
+
+    t = nt; x = nx; y = ny; z = nz; vx = nvx; vy = nvy; vz = nvz;
+    recordPoint(t, x, y, z, vx, vy, vz);
+    if (vx <= 5.0) break;
+  }
+
+  return out;
+}
+
+// ==============================================================================
+// 4. UI STATE, CSV LOADING & RENDERING
+// ==============================================================================
+function getBaseParams() {
+  return {
+    v0: Number(document.getElementById("inp_v0").value),
+    mass_g: Number(document.getElementById("inp_mass_g").value),
+    max_range_m: Number(document.getElementById("inp_range").value),
+    launch_angle_deg: Number(document.getElementById("inp_launch_ang").value),
+    aoa_deg: Number(document.getElementById("inp_aoa").value),
+    spin_rpm: Number(document.getElementById("inp_spin_rpm").value),
+    apply_vertical_lift: document.getElementById("chk_vert_lift").checked,
+    rho0: Number(document.getElementById("inp_rho0").value),
+    temp_c: Number(document.getElementById("inp_temp_c").value),
+    use_isa_lapse: document.getElementById("chk_isa_lapse").checked,
+    headwind_ms: Number(document.getElementById("inp_headwind").value),
+    crosswind_ms: Number(document.getElementById("inp_crosswind").value)
+  };
+}
+
+function loadCsvText(csvText, sourceLabel) {
+  const parsed = Papa.parse(csvText.trim(), { header: true, dynamicTyping: true, skipEmptyLines: true });
+  const rows = parsed.data.filter(r => r.mach !== undefined && r.cd !== undefined);
+  if (rows.length === 0) {
+    alert("CSV is missing required columns ('mach', 'cd').");
+    return;
+  }
+  for (const r of rows) {
+    if (!r.mesh) r.mesh = "default_model.su2";
+    if (r.aoa_deg === undefined || r.aoa_deg === null || r.aoa_deg === "") r.aoa_deg = 0.0;
+    if (r.cl === undefined) r.cl = 0.0;
+    if (r.cy_pa === undefined) r.cy_pa = 0.0;
+    r.ld_ratio = Math.abs(r.cd) > 1e-9 ? r.cl / r.cd : 0.0;
+  }
+
+  rawRows = rows;
+  allMeshes = [...new Set(rows.map(r => String(r.mesh)))].sort();
+  selectedMeshes = new Set(allMeshes);
+  interpolators = {};
+  for (const m of allMeshes) {
+    interpolators[m] = buildInterpolatorsForMesh(rows.filter(r => String(r.mesh) === m));
+    if (!(m in perModelMass)) perModelMass[m] = Number(document.getElementById("inp_mass_g").value);
+  }
+
+  document.getElementById("statusText").textContent =
+    `Loaded ${rows.length} CFD rows across ${allMeshes.length} projectile model(s) from ${sourceLabel}`;
+
+  renderModelControls();
+  setupCfdSelectors();
+  recomputeAll();
+}
+
+function renderModelControls() {
+  const listDiv = document.getElementById("modelCheckboxList");
+  const massDiv = document.getElementById("perModelMassContainer");
+  listDiv.innerHTML = "";
+  massDiv.innerHTML = "";
+
+  for (const m of allMeshes) {
+    const lbl = document.createElement("label");
+    lbl.className = "checkbox-row";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = selectedMeshes.has(m);
+    cb.addEventListener("change", () => {
+      if (cb.checked) selectedMeshes.add(m); else selectedMeshes.delete(m);
+      recomputeAll();
+    });
+    lbl.appendChild(cb);
+    lbl.appendChild(document.createTextNode(m));
+    listDiv.appendChild(lbl);
+
+    const mGroup = document.createElement("div");
+    mGroup.className = "control-group";
+    mGroup.innerHTML = `<label style="font-size:0.78rem;">${m} (g)</label>`;
+    const mInp = document.createElement("input");
+    mInp.type = "number";
+    mInp.min = "10"; mInp.max = "500"; mInp.step = "0.5";
+    mInp.value = perModelMass[m] ?? Number(document.getElementById("inp_mass_g").value);
+    mInp.addEventListener("input", () => {
+      perModelMass[m] = Number(mInp.value);
+      recomputeAll();
+    });
+    mGroup.appendChild(mInp);
+    massDiv.appendChild(mGroup);
+  }
+}
+
+function setupCfdSelectors() {
+  const numCols = Object.keys(rawRows[0]).filter(k => typeof rawRows[0][k] === "number");
+  const selX = document.getElementById("sel_cfd_x");
+  const selY = document.getElementById("sel_cfd_y");
+  selX.innerHTML = numCols.map(c => `<option value="${c}" ${c === "mach" ? "selected" : ""}>${c}</option>`).join("");
+  selY.innerHTML = numCols.map(c => `<option value="${c}" ${c === "cd" ? "selected" : ""}>${c}</option>`).join("");
+
+  const aoas = [...new Set(rawRows.map(r => Number(r.aoa_deg)))].sort((a, b) => a - b);
+  const aoaBox = document.getElementById("cfdAoaFilters");
+  aoaBox.innerHTML = "";
+  aoas.forEach((a, idx) => {
+    const lbl = document.createElement("label");
+    lbl.className = "checkbox-row";
+    lbl.style.margin = "0";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = String(a);
+    cb.checked = idx === 0;
+    cb.addEventListener("change", renderCfdTab);
+    lbl.appendChild(cb);
+    lbl.appendChild(document.createTextNode(`${a}°`));
+    aoaBox.appendChild(lbl);
+  });
+}
+
+function recomputeAll() {
+  const t0 = performance.now();
+  const activeModels = allMeshes.filter(m => selectedMeshes.has(m));
+  const base = getBaseParams();
+  const usePerModel = document.getElementById("chk_per_model_mass").checked;
+
+  // 1. Trajectory Tab
+  const trajMap = {};
+  lastSummaryRows = [];
+  for (const m of activeModels) {
+    const params = { ...base, mass_g: usePerModel ? (perModelMass[m] ?? base.mass_g) : base.mass_g };
+    const traj = simulateTrajectory(interpolators[m], params);
+    trajMap[m] = traj;
+
+    const first = traj[0];
+    const last = traj[traj.length - 1];
+    const retained = 100.0 * last.kinetic_energy_j / Math.max(first.kinetic_energy_j, 1e-9);
+    lastSummaryRows.push({
+      Model: m,
+      "Mass (g)": params.mass_g.toFixed(2),
+      "Range (m)": last.distance_m.toFixed(1),
+      "ToF (s)": last.time_s.toFixed(4),
+      "Final Vel (m/s)": last.ground_speed_ms.toFixed(2),
+      "Final Mach": last.mach_rel.toFixed(3),
+      "Final KE (J)": last.kinetic_energy_j.toFixed(1),
+      "KE Retained (%)": retained.toFixed(1),
+      "Drop (cm)": last.vertical_drop_cm.toFixed(2),
+      "Drift (cm)": last.crossrange_drift_cm.toFixed(2)
+    });
+  }
+  renderTrajTab(trajMap, base.max_range_m);
+
+  // 2. Parametric Sweep Tab
+  renderSweepTab(activeModels, base, usePerModel);
+
+  // 3. Raw CFD Tab
+  renderCfdTab();
+
+  const dtMs = (performance.now() - t0).toFixed(1);
+  document.getElementById("perfText").textContent = `Solved in ${dtMs} ms`;
+}
+
+function renderTrajTab(trajMap, maxRange) {
+  const xKey = document.getElementById("sel_traj_x").value;
+  const yKey = document.getElementById("sel_traj_y").value;
+  const xLabel = TRAJ_AXIS_OPTIONS.find(o => o.key === xKey)?.label || xKey;
+  const yLabel = TRAJ_AXIS_OPTIONS.find(o => o.key === yKey)?.label || yKey;
+  const invertY = document.getElementById("chk_invert_y").checked;
+
+  const traces = Object.entries(trajMap).map(([name, pts]) => ({
+    x: pts.map(p => p[xKey]),
+    y: pts.map(p => p[yKey]),
+    mode: "lines",
+    name,
+    line: { width: 2.5 }
+  }));
+
+  Plotly.react("plotTraj", traces, {
+    title: `${yLabel} vs. ${xLabel}`,
+    xaxis: { title: xLabel, gridcolor: "#e2e8f0" },
+    yaxis: { title: yLabel, gridcolor: "#e2e8f0", autorange: invertY ? "reversed" : true },
+    hovermode: "x unified",
+    paper_bgcolor: "#ffffff",
+    plot_bgcolor: "#ffffff",
+    legend: { orientation: "h", y: 1.12 },
+    margin: { l: 60, r: 25, t: 60, b: 50 }
+  }, { responsive: true });
+
+  document.getElementById("summaryHeading").textContent =
+    `Terminal Ballistics Summary at Target Distance (${maxRange.toFixed(0)} m)`;
+  renderHtmlTable("tblSummary", lastSummaryRows);
+}
+
+function renderSweepTab(activeModels, base, usePerModel) {
+  const sweepKey = document.getElementById("sel_sweep_x").value;
+  const outKey = document.getElementById("sel_sweep_y").value;
+  const sweepMeta = SWEEP_INPUT_OPTIONS.find(o => o.key === sweepKey);
+  const outMeta = SWEEP_OUTPUT_OPTIONS.find(o => o.key === outKey);
+
+  const sMin = Number(document.getElementById("inp_sweep_min").value);
+  const sMax = Number(document.getElementById("inp_sweep_max").value);
+  const steps = Math.max(3, Math.min(60, Math.round(Number(document.getElementById("inp_sweep_steps").value))));
+  if (sMax <= sMin) return;
+
+  const grid = Array.from({ length: steps }, (_, i) => sMin + (i * (sMax - sMin)) / (steps - 1));
+  const traces = [];
+  lastSweepRows = [];
+
+  for (const m of activeModels) {
+    const xs = [], ys = [];
+    for (const val of grid) {
+      const p = {
+        ...base,
+        mass_g: usePerModel ? (perModelMass[m] ?? base.mass_g) : base.mass_g,
+        [sweepKey]: val
+      };
+      const traj = simulateTrajectory(interpolators[m], p);
+      const first = traj[0], last = traj[traj.length - 1];
+      const meanDrag = traj.reduce((s, r) => s + r.drag_force_n, 0) / traj.length;
+      const peakDrag = traj.reduce((mx, r) => Math.max(mx, r.drag_force_n), 0);
+
+      const metrics = {
+        final_velocity_ms: last.ground_speed_ms,
+        final_kinetic_energy_j: last.kinetic_energy_j,
+        final_kinetic_energy_kj: last.kinetic_energy_kj,
+        energy_retained_pct: 100.0 * last.kinetic_energy_j / Math.max(first.kinetic_energy_j, 1e-9),
+        vertical_drop_cm: last.vertical_drop_cm,
+        vertical_drop_m: last.vertical_drop_m,
+        crossrange_drift_cm: last.crossrange_drift_cm,
+        time_of_flight_s: last.time_s,
+        final_mach: last.mach_rel,
+        mean_drag_n: meanDrag,
+        peak_drag_n: peakDrag
+      };
+
+      xs.push(val);
+      ys.push(metrics[outKey]);
+      lastSweepRows.push({
+        Model: m,
+        [sweepMeta.label]: val.toFixed(3),
+        "Final Vel (m/s)": metrics.final_velocity_ms.toFixed(2),
+        "Final KE (J)": metrics.final_kinetic_energy_j.toFixed(1),
+        "KE Retained (%)": metrics.energy_retained_pct.toFixed(1),
+        "Drop (cm)": metrics.vertical_drop_cm.toFixed(2),
+        "Drift (cm)": metrics.crossrange_drift_cm.toFixed(2),
+        "ToF (s)": metrics.time_of_flight_s.toFixed(4)
+      });
+    }
+    traces.push({ x: xs, y: ys, mode: "lines+markers", name: m, line: { width: 2.5 }, marker: { size: 6 } });
+  }
+
+  Plotly.react("plotSweep", traces, {
+    title: `${outMeta.label} vs. ${sweepMeta.label}`,
+    xaxis: { title: sweepMeta.label, gridcolor: "#e2e8f0" },
+    yaxis: { title: outMeta.label, gridcolor: "#e2e8f0" },
+    hovermode: "x unified",
+    paper_bgcolor: "#ffffff",
+    plot_bgcolor: "#ffffff",
+    legend: { orientation: "h", y: 1.12 },
+    margin: { l: 60, r: 25, t: 60, b: 50 }
+  }, { responsive: true });
+
+  renderHtmlTable("tblSweep", lastSweepRows);
+}
+
+function renderCfdTab() {
+  if (rawRows.length === 0) return;
+  const xCol = document.getElementById("sel_cfd_x").value;
+  const yCol = document.getElementById("sel_cfd_y").value;
+  const checkedAoas = new Set(
+    [...document.querySelectorAll("#cfdAoaFilters input:checked")].map(cb => Number(cb.value))
+  );
+
+  const filtered = rawRows.filter(
+    r => selectedMeshes.has(String(r.mesh)) && (checkedAoas.size === 0 || checkedAoas.has(Number(r.aoa_deg)))
+  );
+
+  const groups = new Map();
+  for (const r of filtered) {
+    const key = `${r.mesh} (AoA=${r.aoa_deg}°)`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
+  }
+
+  const traces = [];
+  for (const [label, list] of groups.entries()) {
+    list.sort((a, b) => Number(a[xCol]) - Number(b[xCol]));
+    traces.push({
+      x: list.map(r => r[xCol]),
+      y: list.map(r => r[yCol]),
+      mode: "lines+markers",
+      name: label,
+      line: { width: 2.4 },
+      marker: { size: 6 }
+    });
+  }
+
+  Plotly.react("plotCfd", traces, {
+    title: `CFD Database: ${yCol} vs. ${xCol}`,
+    xaxis: { title: xCol, gridcolor: "#e2e8f0" },
+    yaxis: { title: yCol, gridcolor: "#e2e8f0" },
+    hovermode: "x unified",
+    paper_bgcolor: "#ffffff",
+    plot_bgcolor: "#ffffff",
+    legend: { orientation: "h", y: 1.12 },
+    margin: { l: 60, r: 25, t: 60, b: 50 }
+  }, { responsive: true });
+
+  renderHtmlTable("tblCfd", filtered);
+}
+
+function renderHtmlTable(tableId, rows) {
+  const tbl = document.getElementById(tableId);
+  if (!rows || rows.length === 0) {
+    tbl.innerHTML = "<tbody><tr><td>No rows to display.</td></tr></tbody>";
+    return;
+  }
+  const cols = Object.keys(rows[0]);
+  const thead = `<thead><tr>${cols.map(c => `<th>${c}</th>`).join("")}</tr></thead>`;
+  const tbody = `<tbody>${rows.map(r => `<tr>${cols.map(c => `<td>${r[c]}</td>`).join("")}</tr>`).join("")}</tbody>`;
+  tbl.innerHTML = thead + tbody;
+}
+
+function downloadRowsCsv(rows, filename) {
+  if (!rows || rows.length === 0) return;
+  const csv = Papa.unparse(rows);
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+}
+
+// ==============================================================================
+// 5. EVENT WIRING & BOOTSTRAP
+// ==============================================================================
+function initUi() {
+  // Populate Trajectory & Sweep dropdowns
+  document.getElementById("sel_traj_x").innerHTML = TRAJ_AXIS_OPTIONS
+    .map((o, i) => `<option value="${o.key}" ${i === 0 ? "selected" : ""}>${o.label}</option>`).join("");
+  document.getElementById("sel_traj_y").innerHTML = TRAJ_AXIS_OPTIONS
+    .map((o, i) => `<option value="${o.key}" ${i === 2 ? "selected" : ""}>${o.label}</option>`).join("");
+
+  document.getElementById("sel_sweep_x").innerHTML = SWEEP_INPUT_OPTIONS
+    .map((o, i) => `<option value="${o.key}" ${i === 0 ? "selected" : ""}>${o.label}</option>`).join("");
+  document.getElementById("sel_sweep_y").innerHTML = SWEEP_OUTPUT_OPTIONS
+    .map((o, i) => `<option value="${o.key}" ${i === 1 ? "selected" : ""}>${o.label}</option>`).join("");
+
+  const syncSweepBounds = () => {
+    const key = document.getElementById("sel_sweep_x").value;
+    const meta = SWEEP_INPUT_OPTIONS.find(o => o.key === key);
+    if (meta) {
+      document.getElementById("inp_sweep_min").value = meta.min;
+      document.getElementById("inp_sweep_max").value = meta.max;
+      document.getElementById("inp_sweep_steps").value = meta.steps;
+    }
+  };
+  syncSweepBounds();
+
+  // Tab switching
+  document.querySelectorAll(".tab-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById(btn.dataset.tab).classList.add("active");
+      window.dispatchEvent(new Event("resize"));
+    });
+  });
+
+  // Slider readout & live recompute bindings
+  const sliderPairs = [
+    ["inp_v0", "val_v0", 0],
+    ["inp_range", "val_range", 0],
+    ["inp_launch_ang", "val_launch_ang", 2],
+    ["inp_aoa", "val_aoa", 1],
+    ["inp_rho0", "val_rho0", 3],
+    ["inp_temp_c", "val_temp_c", 0],
+    ["inp_headwind", "val_headwind", 1],
+    ["inp_crosswind", "val_crosswind", 1]
+  ];
+  for (const [inpId, valId, dec] of sliderPairs) {
+    const el = document.getElementById(inpId);
+    el.addEventListener("input", () => {
+      document.getElementById(valId).textContent = Number(el.value).toFixed(dec);
+      recomputeAll();
+    });
+  }
+
+  ["inp_mass_g", "inp_spin_rpm", "chk_vert_lift", "chk_isa_lapse",
+   "sel_traj_x", "sel_traj_y", "chk_invert_y", "sel_sweep_y",
+   "inp_sweep_min", "inp_sweep_max", "inp_sweep_steps"].forEach(id => {
+    document.getElementById(id).addEventListener("input", recomputeAll);
+  });
+
+  document.getElementById("sel_sweep_x").addEventListener("change", () => {
+    syncSweepBounds();
+    recomputeAll();
+  });
+  document.getElementById("sel_cfd_x").addEventListener("change", renderCfdTab);
+  document.getElementById("sel_cfd_y").addEventListener("change", renderCfdTab);
+
+  document.getElementById("chk_per_model_mass").addEventListener("change", e => {
+    document.getElementById("perModelMassContainer").style.display = e.target.checked ? "block" : "none";
+    recomputeAll();
+  });
+
+  document.getElementById("btnModelsAll").addEventListener("click", () => {
+    selectedMeshes = new Set(allMeshes);
+    renderModelControls();
+    recomputeAll();
+  });
+  document.getElementById("btnModelsNone").addEventListener("click", () => {
+    selectedMeshes.clear();
+    renderModelControls();
+    recomputeAll();
+  });
+
+  document.getElementById("btnLoadSample").addEventListener("click", () => {
+    loadCsvText(SAMPLE_CSV, "built-in sample dataset");
+  });
+
+  document.getElementById("csvFileInput").addEventListener("change", e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => loadCsvText(ev.target.result, `uploaded file (${file.name})`);
+    reader.readAsText(file);
+  });
+
+  document.getElementById("btnExportSummary").addEventListener("click", () => {
+    downloadRowsCsv(lastSummaryRows, "ballistics_terminal_summary.csv");
+  });
+  document.getElementById("btnExportSweep").addEventListener("click", () => {
+    downloadRowsCsv(lastSweepRows, "ballistics_parametric_sweep.csv");
+  });
+
+  // Auto-attempt to fetch ./aero_database.csv if hosted alongside index.html; else use built-in sample
+  fetch("./aero_database.csv")
+    .then(res => {
+      if (!res.ok) throw new Error("No repo CSV found");
+      return res.text();
+    })
+    .then(txt => loadCsvText(txt, "repository ./aero_database.csv"))
+    .catch(() => loadCsvText(SAMPLE_CSV, "built-in sample dataset (upload your aero_database.csv anytime)"));
+}
+
+window.addEventListener("DOMContentLoaded", initUi);
+</script>
+</body>
+</html>
