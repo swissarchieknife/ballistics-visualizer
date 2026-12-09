@@ -92,7 +92,7 @@
       padding: 6px 8px;
       background: #f8fafc;
     }
-    .btn-row { display: flex; gap: 6px; margin-bottom: 6px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
     button {
       background: var(--accent);
       color: #fff;
@@ -191,7 +191,7 @@
       padding: 10px;
       margin-bottom: 18px;
     }
-    .plot-box { width: 100%; height: 470px; }
+    .plot-box { width: 100%; height: 500px; }
 
     /* Tables */
     .table-header {
@@ -242,11 +242,11 @@
 <aside>
   <h2>1. CFD Database Source</h2>
   <div class="control-group">
-    <label>Upload <code>aero_database.csv</code></label>
+    <label>Upload Custom <code>.csv</code></label>
     <input type="file" id="csvFileInput" accept=".csv" />
   </div>
   <div class="btn-row">
-    <button type="button" class="secondary" id="btnLoadSample">Load Demo CSV</button>
+    <button type="button" class="secondary" id="btnRevertRepo">Reset to Repo CSV</button>
     <button type="button" class="secondary" id="btnModelsAll">Select All</button>
     <button type="button" class="secondary" id="btnModelsNone">Clear</button>
   </div>
@@ -317,11 +317,11 @@
 <main>
   <header>
     <h1>12.7 mm Ballistics CFD &amp; 3-DOF Trajectory Visualizer</h1>
-    <p>100% client-side interactive post-processor for <code>aero_database.csv</code> — all RK4 trajectory integration and 2D aerodynamic interpolation runs locally in your browser.</p>
+    <p>Client-side interactive post-processor for <code>aero_database.csv</code> — all RK4 trajectory integration and 2D aerodynamic interpolation runs locally in your browser.</p>
   </header>
 
   <div class="status-bar" id="statusBar">
-    <span id="statusText">Initializing dataset...</span>
+    <span id="statusText">Loading repository ./aero_database.csv ...</span>
     <span id="perfText"></span>
   </div>
 
@@ -433,39 +433,14 @@
 
 <script>
 // ==============================================================================
-// 1. PHYSICAL CONSTANTS & EMBEDDED FALLBACK SAMPLE DATA
+// 1. PHYSICAL CONSTANTS & AXIS DEFINITIONS
 // ==============================================================================
 const DIAMETER = 0.0127; // m (12.7 mm)
 const AREA = Math.PI * Math.pow(DIAMETER / 2.0, 2);
 const G = 9.80665;
 const GAMMA = 1.4;
 const R_AIR = 287.058;
-
-const SAMPLE_CSV = `mesh,mach,aoa_deg,spin_rpm,cd,cl,cy_pa
-ogive-5-7.su2,0.8,0.0,133860,0.148,0.000,0.000
-ogive-5-7.su2,1.2,0.0,133860,0.312,0.000,0.000
-ogive-5-7.su2,1.8,0.0,133860,0.264,0.000,0.000
-ogive-5-7.su2,2.5,0.0,133860,0.228,0.000,0.000
-ogive-5-7.su2,0.8,2.0,133860,0.156,0.068,-0.520
-ogive-5-7.su2,1.2,2.0,133860,0.324,0.075,-0.680
-ogive-5-7.su2,1.8,2.0,133860,0.276,0.082,-0.810
-ogive-5-7.su2,2.5,2.0,133860,0.241,0.088,-0.910
-secant-1.4-7.su2,0.8,0.0,133860,0.145,0.000,0.000
-secant-1.4-7.su2,1.2,0.0,133860,0.304,0.000,0.000
-secant-1.4-7.su2,1.8,0.0,133860,0.256,0.000,0.000
-secant-1.4-7.su2,2.5,0.0,133860,0.219,0.000,0.000
-secant-1.4-7.su2,0.8,2.0,133860,0.153,0.066,-0.510
-secant-1.4-7.su2,1.2,2.0,133860,0.316,0.073,-0.660
-secant-1.4-7.su2,1.8,2.0,133860,0.268,0.080,-0.790
-secant-1.4-7.su2,2.5,2.0,133860,0.232,0.086,-0.890
-conical-25.84-7.su2,0.8,0.0,133860,0.162,0.000,0.000
-conical-25.84-7.su2,1.2,0.0,133860,0.345,0.000,0.000
-conical-25.84-7.su2,1.8,0.0,133860,0.298,0.000,0.000
-conical-25.84-7.su2,2.5,0.0,133860,0.261,0.000,0.000
-conical-25.84-7.su2,0.8,2.0,133860,0.171,0.062,-0.550
-conical-25.84-7.su2,1.2,2.0,133860,0.358,0.069,-0.710
-conical-25.84-7.su2,1.8,2.0,133860,0.311,0.076,-0.850
-conical-25.84-7.su2,2.5,2.0,133860,0.275,0.081,-0.950`;
+const REPO_CSV_PATH = "./aero_database.csv";
 
 const TRAJ_AXIS_OPTIONS = [
   { label: "Distance / Downrange (m)", key: "distance_m" },
@@ -568,7 +543,6 @@ function make2DInterpolator(points, values) {
     return (_, a) => interp1D(a, xs, ys);
   }
 
-  // Normalize coordinates so Delaunay triangulation is well-conditioned
   const normPts = points.map(([m, a]) => [(m - mMin) / mSpan, (a - aMin) / aSpan]);
   const delaunay = Delaunator.from(normPts);
   const tris = delaunay.triangles;
@@ -594,7 +568,6 @@ function make2DInterpolator(points, values) {
       }
     }
 
-    // Outside convex hull -> nearest-neighbor fallback
     let bestIdx = 0, bestD2 = Infinity;
     for (let i = 0; i < n; i++) {
       const dx = px - normPts[i][0];
@@ -607,7 +580,6 @@ function make2DInterpolator(points, values) {
 }
 
 function buildInterpolatorsForMesh(meshRows) {
-  // Deduplicate identical (mach, aoa_deg) pairs by averaging
   const map = new Map();
   for (const r of meshRows) {
     const key = `${Number(r.mach).toFixed(6)}_${Number(r.aoa_deg).toFixed(6)}`;
@@ -732,7 +704,7 @@ function simulateTrajectory(interp, p) {
   recordPoint(t, x, y, z, vx, vy, vz);
 
   const dt = 0.002;
-  const maxSteps = 7500; // 15 seconds max flight
+  const maxSteps = 7500;
   for (let step = 0; step < maxSteps; step++) {
     const k1 = evalState(x, y, z, vx, vy, vz);
     const k2 = evalState(
@@ -802,6 +774,26 @@ function getBaseParams() {
   };
 }
 
+function clearWorkspace(message) {
+  rawRows = [];
+  allMeshes = [];
+  selectedMeshes.clear();
+  interpolators = {};
+  lastSummaryRows = [];
+  lastSweepRows = [];
+  document.getElementById("statusText").textContent = message;
+  document.getElementById("perfText").textContent = "";
+  document.getElementById("modelCheckboxList").innerHTML =
+    '<div style="font-size:0.8rem;color:#64748b;padding:4px;">No CSV loaded.</div>';
+  document.getElementById("perModelMassContainer").innerHTML = "";
+  document.getElementById("cfdAoaFilters").innerHTML = "";
+  ["plotTraj", "plotSweep", "plotCfd"].forEach(id => Plotly.purge(id));
+  ["tblSummary", "tblSweep", "tblCfd"].forEach(id => {
+    document.getElementById(id).innerHTML =
+      "<tbody><tr><td>No data loaded. Upload a CSV or click Reset to Repo CSV.</td></tr></tbody>";
+  });
+}
+
 function loadCsvText(csvText, sourceLabel) {
   const parsed = Papa.parse(csvText.trim(), { header: true, dynamicTyping: true, skipEmptyLines: true });
   const rows = parsed.data.filter(r => r.mach !== undefined && r.cd !== undefined);
@@ -832,6 +824,22 @@ function loadCsvText(csvText, sourceLabel) {
   renderModelControls();
   setupCfdSelectors();
   recomputeAll();
+}
+
+function loadRepoCsv() {
+  document.getElementById("csvFileInput").value = "";
+  document.getElementById("statusText").textContent = `Loading repository ${REPO_CSV_PATH} ...`;
+  fetch(REPO_CSV_PATH, { cache: "no-store" })
+    .then(res => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.text();
+    })
+    .then(txt => loadCsvText(txt, `repository ${REPO_CSV_PATH}`))
+    .catch(() => {
+      clearWorkspace(
+        `Could not load ${REPO_CSV_PATH} (ensure aero_database.csv is in the repo root, or upload a CSV in the sidebar).`
+      );
+    });
 }
 
 function renderModelControls() {
@@ -871,6 +879,7 @@ function renderModelControls() {
 }
 
 function setupCfdSelectors() {
+  if (rawRows.length === 0) return;
   const numCols = Object.keys(rawRows[0]).filter(k => typeof rawRows[0][k] === "number");
   const selX = document.getElementById("sel_cfd_x");
   const selY = document.getElementById("sel_cfd_y");
@@ -896,6 +905,7 @@ function setupCfdSelectors() {
 }
 
 function recomputeAll() {
+  if (rawRows.length === 0) return;
   const t0 = performance.now();
   const activeModels = allMeshes.filter(m => selectedMeshes.has(m));
   const base = getBaseParams();
@@ -953,14 +963,20 @@ function renderTrajTab(trajMap, maxRange) {
   }));
 
   Plotly.react("plotTraj", traces, {
-    title: `${yLabel} vs. ${xLabel}`,
+    title: { text: `${yLabel} vs. ${xLabel}`, x: 0.5, xanchor: "center" },
     xaxis: { title: xLabel, gridcolor: "#e2e8f0" },
     yaxis: { title: yLabel, gridcolor: "#e2e8f0", autorange: invertY ? "reversed" : true },
     hovermode: "x unified",
     paper_bgcolor: "#ffffff",
     plot_bgcolor: "#ffffff",
-    legend: { orientation: "h", y: 1.12 },
-    margin: { l: 60, r: 25, t: 60, b: 50 }
+    legend: {
+      orientation: "h",
+      x: 0.5,
+      xanchor: "center",
+      y: -0.18,
+      yanchor: "top"
+    },
+    margin: { l: 65, r: 25, t: 55, b: 95 }
   }, { responsive: true });
 
   document.getElementById("summaryHeading").textContent =
@@ -1027,14 +1043,20 @@ function renderSweepTab(activeModels, base, usePerModel) {
   }
 
   Plotly.react("plotSweep", traces, {
-    title: `${outMeta.label} vs. ${sweepMeta.label}`,
+    title: { text: `${outMeta.label} vs. ${sweepMeta.label}`, x: 0.5, xanchor: "center" },
     xaxis: { title: sweepMeta.label, gridcolor: "#e2e8f0" },
     yaxis: { title: outMeta.label, gridcolor: "#e2e8f0" },
     hovermode: "x unified",
     paper_bgcolor: "#ffffff",
     plot_bgcolor: "#ffffff",
-    legend: { orientation: "h", y: 1.12 },
-    margin: { l: 60, r: 25, t: 60, b: 50 }
+    legend: {
+      orientation: "h",
+      x: 0.5,
+      xanchor: "center",
+      y: -0.18,
+      yanchor: "top"
+    },
+    margin: { l: 65, r: 25, t: 55, b: 95 }
   }, { responsive: true });
 
   renderHtmlTable("tblSweep", lastSweepRows);
@@ -1073,14 +1095,20 @@ function renderCfdTab() {
   }
 
   Plotly.react("plotCfd", traces, {
-    title: `CFD Database: ${yCol} vs. ${xCol}`,
+    title: { text: `CFD Database: ${yCol} vs. ${xCol}`, x: 0.5, xanchor: "center" },
     xaxis: { title: xCol, gridcolor: "#e2e8f0" },
     yaxis: { title: yCol, gridcolor: "#e2e8f0" },
     hovermode: "x unified",
     paper_bgcolor: "#ffffff",
     plot_bgcolor: "#ffffff",
-    legend: { orientation: "h", y: 1.12 },
-    margin: { l: 60, r: 25, t: 60, b: 50 }
+    legend: {
+      orientation: "h",
+      x: 0.5,
+      xanchor: "center",
+      y: -0.18,
+      yanchor: "top"
+    },
+    margin: { l: 65, r: 25, t: 55, b: 95 }
   }, { responsive: true });
 
   renderHtmlTable("tblCfd", filtered);
@@ -1112,7 +1140,6 @@ function downloadRowsCsv(rows, filename) {
 // 5. EVENT WIRING & BOOTSTRAP
 // ==============================================================================
 function initUi() {
-  // Populate Trajectory & Sweep dropdowns
   document.getElementById("sel_traj_x").innerHTML = TRAJ_AXIS_OPTIONS
     .map((o, i) => `<option value="${o.key}" ${i === 0 ? "selected" : ""}>${o.label}</option>`).join("");
   document.getElementById("sel_traj_y").innerHTML = TRAJ_AXIS_OPTIONS
@@ -1134,7 +1161,6 @@ function initUi() {
   };
   syncSweepBounds();
 
-  // Tab switching
   document.querySelectorAll(".tab-btn").forEach(btn => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
@@ -1145,7 +1171,6 @@ function initUi() {
     });
   });
 
-  // Slider readout & live recompute bindings
   const sliderPairs = [
     ["inp_v0", "val_v0", 0],
     ["inp_range", "val_range", 0],
@@ -1193,9 +1218,7 @@ function initUi() {
     recomputeAll();
   });
 
-  document.getElementById("btnLoadSample").addEventListener("click", () => {
-    loadCsvText(SAMPLE_CSV, "built-in sample dataset");
-  });
+  document.getElementById("btnRevertRepo").addEventListener("click", loadRepoCsv);
 
   document.getElementById("csvFileInput").addEventListener("change", e => {
     const file = e.target.files[0];
@@ -1212,14 +1235,8 @@ function initUi() {
     downloadRowsCsv(lastSweepRows, "ballistics_parametric_sweep.csv");
   });
 
-  // Auto-attempt to fetch ./aero_database.csv if hosted alongside index.html; else use built-in sample
-  fetch("./aero_database.csv")
-    .then(res => {
-      if (!res.ok) throw new Error("No repo CSV found");
-      return res.text();
-    })
-    .then(txt => loadCsvText(txt, "repository ./aero_database.csv"))
-    .catch(() => loadCsvText(SAMPLE_CSV, "built-in sample dataset (upload your aero_database.csv anytime)"));
+  // Always load directly from repository ./aero_database.csv on startup
+  loadRepoCsv();
 }
 
 window.addEventListener("DOMContentLoaded", initUi);
